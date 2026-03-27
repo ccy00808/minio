@@ -19,7 +19,9 @@ package cmd
 
 import (
 	"crypto/x509"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"sync"
@@ -37,6 +39,7 @@ import (
 	"github.com/minio/minio/internal/grid"
 	"github.com/minio/minio/internal/handlers"
 	"github.com/minio/minio/internal/kms"
+	"github.com/minio/minio/internal/logger"
 	"go.uber.org/atomic"
 
 	"github.com/dustin/go-humanize"
@@ -489,3 +492,169 @@ func setGlobalAuthZPlugin(authz *polplugin.AuthZPlugin) {
 }
 
 var errSelfTestFailure = errors.New("self test failed. unsafe to start server")
+
+func safeAtomicValueLoad(v *atomic.Value) (loaded any) {
+	defer func() {
+		if r := recover(); r != nil {
+			loaded = fmt.Sprintf("panic loading atomic.Value: %v", r)
+		}
+	}()
+	return v.Load()
+}
+
+func toJSONFriendly(v any) any {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return map[string]any{
+			"type":  fmt.Sprintf("%T", v),
+			"error": err.Error(),
+			"value": fmt.Sprintf("%+v", v),
+		}
+	}
+
+	var out any
+	if err = json.Unmarshal(b, &out); err != nil {
+		return map[string]any{
+			"type":  fmt.Sprintf("%T", v),
+			"error": err.Error(),
+			"value": string(b),
+		}
+	}
+	return out
+}
+
+func dumpAllGlobalsJSON() ([]byte, error) {
+	globalLocalDrivesMu.RLock()
+	localDrivesMapLen := len(globalLocalDrivesMap)
+	globalLocalDrivesMu.RUnlock()
+
+	snapshot := map[string]any{
+		"globalServerCtxt":                    toJSONFriendly(globalServerCtxt),
+		"globalIsDistErasure":                 globalIsDistErasure,
+		"globalIsErasure":                     globalIsErasure,
+		"globalIsErasureSD":                   globalIsErasureSD,
+		"globalIsTesting":                     globalIsTesting,
+		"globalBrowserEnabled":                globalBrowserEnabled,
+		"globalBrowserRedirectURL":            toJSONFriendly(globalBrowserRedirectURL),
+		"globalBrowserRedirect":               globalBrowserRedirect,
+		"globalBrowserConfig":                 toJSONFriendly(globalBrowserConfig),
+		"globalInplaceUpdateDisabled":         globalInplaceUpdateDisabled,
+		"globalSite":                          toJSONFriendly(globalSite),
+		"globalMinioAddr":                     globalMinioAddr,
+		"globalMinioPort":                     globalMinioPort,
+		"globalMinioConsolePort":              globalMinioConsolePort,
+		"globalMinioHost":                     globalMinioHost,
+		"globalMinioConsoleHost":              globalMinioConsoleHost,
+		"globalMinioEndpoint":                 globalMinioEndpoint,
+		"globalMinioEndpointURL":              toJSONFriendly(globalMinioEndpointURL),
+		"globalConfigSys":                     toJSONFriendly(globalConfigSys),
+		"globalNotificationSys":               toJSONFriendly(globalNotificationSys),
+		"globalEventNotifier":                 toJSONFriendly(globalEventNotifier),
+		"globalNotifyTargetList":              toJSONFriendly(globalNotifyTargetList),
+		"globalLambdaTargetList":              toJSONFriendly(globalLambdaTargetList),
+		"globalBucketMetadataSys":             toJSONFriendly(globalBucketMetadataSys),
+		"globalBucketMonitor":                 toJSONFriendly(globalBucketMonitor),
+		"globalPolicySys":                     toJSONFriendly(globalPolicySys),
+		"globalIAMSys":                        toJSONFriendly(globalIAMSys),
+		"globalBytePoolCap":                   toJSONFriendly(globalBytePoolCap.Load()),
+		"globalLifecycleSys":                  toJSONFriendly(globalLifecycleSys),
+		"globalBucketSSEConfigSys":            toJSONFriendly(globalBucketSSEConfigSys),
+		"globalBucketTargetSys":               toJSONFriendly(globalBucketTargetSys),
+		"globalAPIConfig":                     toJSONFriendly(globalAPIConfig),
+		"globalStorageClass":                  toJSONFriendly(globalStorageClass),
+		"globalAuthNPlugin":                   toJSONFriendly(globalAuthNPlugin),
+		"globalRootCAs":                       toJSONFriendly(globalRootCAs),
+		"globalIsTLS":                         globalIsTLS,
+		"globalTLSCerts":                      toJSONFriendly(globalTLSCerts),
+		"globalHTTPServer":                    toJSONFriendly(globalHTTPServer),
+		"globalTCPOptions":                    toJSONFriendly(globalTCPOptions),
+		"globalHTTPServerErrorCh":             map[string]any{"len": len(globalHTTPServerErrorCh), "cap": cap(globalHTTPServerErrorCh)},
+		"globalOSSignalCh":                    map[string]any{"len": len(globalOSSignalCh), "cap": cap(globalOSSignalCh)},
+		"globalTrace":                         toJSONFriendly(globalTrace),
+		"globalHTTPListen":                    toJSONFriendly(globalHTTPListen),
+		"globalConsoleSys":                    toJSONFriendly(globalConsoleSys),
+		"globalEndpoints":                     toJSONFriendly(globalEndpoints),
+		"globalNodes":                         toJSONFriendly(globalNodes),
+		"globalLocalNodeName":                 globalLocalNodeName,
+		"globalLocalNodeNameHex":              globalLocalNodeNameHex,
+		"globalNodeNamesHex":                  toJSONFriendly(globalNodeNamesHex),
+		"globalSubnetConfig":                  toJSONFriendly(globalSubnetConfig),
+		"globalCallhomeConfig":                toJSONFriendly(globalCallhomeConfig),
+		"globalDriveConfig":                   toJSONFriendly(globalDriveConfig),
+		"globalConnStats":                     toJSONFriendly(globalConnStats),
+		"globalHTTPStats":                     toJSONFriendly(globalHTTPStats),
+		"globalBucketConnStats":               toJSONFriendly(globalBucketConnStats),
+		"globalBucketHTTPStats":               toJSONFriendly(globalBucketHTTPStats),
+		"globalBootTime":                      globalBootTime,
+		"globalActiveCred":                    toJSONFriendly(globalActiveCred),
+		"globalNodeAuthToken":                 globalNodeAuthToken,
+		"globalSiteReplicatorCred":            toJSONFriendly(globalSiteReplicatorCred),
+		"globalCredViaEnv":                    globalCredViaEnv,
+		"globalPublicCerts":                   toJSONFriendly(globalPublicCerts),
+		"globalDomainNames":                   toJSONFriendly(globalDomainNames),
+		"globalDomainIPs":                     toJSONFriendly(globalDomainIPs.ToSlice()),
+		"globalOperationTimeout":              toJSONFriendly(globalOperationTimeout),
+		"globalDeleteOperationTimeout":        toJSONFriendly(globalDeleteOperationTimeout),
+		"globalBucketObjectLockSys":           toJSONFriendly(globalBucketObjectLockSys),
+		"globalBucketQuotaSys":                toJSONFriendly(globalBucketQuotaSys),
+		"globalBucketVersioningSys":           toJSONFriendly(globalBucketVersioningSys),
+		"globalEtcdClient":                    toJSONFriendly(globalEtcdClient),
+		"globalSiteReplicationSys":            toJSONFriendly(globalSiteReplicationSys),
+		"globalSiteResyncMetrics":             toJSONFriendly(globalSiteResyncMetrics),
+		"globalBucketFederation":              globalBucketFederation,
+		"globalDNSConfig":                     toJSONFriendly(globalDNSConfig),
+		"GlobalKMS":                           toJSONFriendly(GlobalKMS),
+		"globalLeaderLock":                    toJSONFriendly(globalLeaderLock),
+		"globalAutoEncryption":                globalAutoEncryption,
+		"globalCompressConfig":                toJSONFriendly(globalCompressConfig),
+		"standardExcludeCompressExtensions":   toJSONFriendly(standardExcludeCompressExtensions),
+		"standardExcludeCompressContentTypes": toJSONFriendly(standardExcludeCompressContentTypes),
+		"globalAuthZPlugin":                   toJSONFriendly(globalAuthZPlugin),
+		"globalDeploymentID":                  globalDeploymentID(),
+		"globalAllHealState":                  toJSONFriendly(globalAllHealState),
+		"globalBackgroundHealRoutine":         toJSONFriendly(globalBackgroundHealRoutine),
+		"globalBackgroundHealState":           toJSONFriendly(globalBackgroundHealState),
+		"globalMRFState":                      toJSONFriendly(globalMRFState),
+		"globalFSOSync":                       globalFSOSync,
+		"globalProxyEndpoints":                toJSONFriendly(globalProxyEndpoints),
+		"globalInternodeTransport":            toJSONFriendly(globalInternodeTransport),
+		"globalRemoteTargetTransport":         toJSONFriendly(globalRemoteTargetTransport),
+		"globalDNSCache":                      toJSONFriendly(globalDNSCache),
+		"globalForwarder":                     toJSONFriendly(globalForwarder),
+		"globalTierConfigMgr":                 toJSONFriendly(globalTierConfigMgr),
+		"globalConsoleSrv":                    toJSONFriendly(globalConsoleSrv),
+		"globalServiceFreeze":                 toJSONFriendly(safeAtomicValueLoad(&globalServiceFreeze)),
+		"globalServiceFreezeCnt":              globalServiceFreezeCnt,
+		"globalLocalDrivesMapLen":             localDrivesMapLen,
+		"globalDriveMonitoring":               globalDriveMonitoring,
+		"globalIsCICD":                        globalIsCICD,
+		"globalRootDiskThreshold":             globalRootDiskThreshold,
+		"globalNetPerfMinDuration":            globalNetPerfMinDuration,
+		"globalNetPerfRX":                     toJSONFriendly(globalNetPerfRX),
+		"globalSiteNetPerfRX":                 toJSONFriendly(globalSiteNetPerfRX),
+		"globalObjectPerfBucket":              globalObjectPerfBucket,
+		"globalObjectPerfUserMetadata":        globalObjectPerfUserMetadata,
+		"globalVersionUnix":                   globalVersionUnix,
+		"globalMinioClient":                   toJSONFriendly(globalMinioClient),
+		"subnetAdminPublicKey":                string(subnetAdminPublicKey),
+		"subnetAdminPublicKeyDev":             string(subnetAdminPublicKeyDev),
+		"deleteCleanupSleeper":                toJSONFriendly(deleteCleanupSleeper),
+		"deleteMultipartCleanupSleeper":       toJSONFriendly(deleteMultipartCleanupSleeper),
+		"globalEnableSyncBoot":                globalEnableSyncBoot,
+		"globalInternodeInterface":            globalInternodeInterface,
+		"globalLastClientPerfExtraTime":       globalLastClientPerfExtraTime,
+		"globalBatchJobsMetrics":              toJSONFriendly(globalBatchJobsMetrics),
+		"globalDynamicAPIPort":                globalDynamicAPIPort,
+	}
+
+	return json.MarshalIndent(snapshot, "", "  ")
+}
+
+func logGlobalsSnapshot() {
+	b, err := dumpAllGlobalsJSON()
+	if err != nil {
+		logger.Info("GLOBAL SNAPSHOT marshal failed: %v", err)
+		return
+	}
+	logger.Info("GLOBAL SNAPSHOT:\n%s", string(b))
+}

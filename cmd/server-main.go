@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -448,6 +449,7 @@ func serverHandleCmdArgs(ctxt serverCtxt) {
 }
 
 func initAllSubsystems(ctx context.Context) {
+	logger.Info("Initializing all sub-systems...")
 	// Initialize notification peer targets
 	globalNotificationSys = NewNotificationSys(globalEndpoints)
 
@@ -782,6 +784,10 @@ func serverMain(ctx *cli.Context) {
 	// Handle all server command args and build the disks layout
 	bootstrapTrace("serverHandleCmdArgs", func() {
 		err := buildServerCtxt(ctx, &globalServerCtxt)
+
+		da, _ := json.MarshalIndent(globalServerCtxt, "", "  ")
+		logger.Info("******** Server configuration: %s", da)
+
 		logger.FatalIf(err, "Unable to prepare the list of endpoints")
 
 		serverHandleCmdArgs(globalServerCtxt)
@@ -1188,6 +1194,7 @@ func serverMain(ctx *cli.Context) {
 		fmt.Println("======")
 	}
 
+	logGlobalsSnapshot()
 	daemon.SdNotify(false, daemon.SdNotifyReady)
 
 	<-globalOSSignalCh
